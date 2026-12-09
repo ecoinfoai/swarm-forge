@@ -184,5 +184,28 @@ card task-8-search architect
 expect_match "$(status --list-orphaned)" '^architect$' "a bystander's background shell does not hide an orphaned card"
 cleanup
 
+# 17: pi marks a running turn with a braille spinner and "Working" in the editor border
+pi_busy_screen=$'── ⠧ Working ────────────────────\n─────────────────────────────────\n/home/u/proj\n↑527 ↓419 R2.5k CH82.8% 0.7%/524k (auto)'
+pi_idle_screen=$'─────────────────────────────────\n/home/u/proj\n0.0%/524k (auto)          unsloth/Qwen4-35B • medium'
+make_swarm "coder:pi_busy_screen:0:1" "architect:pi_idle_screen:1:0"
+out="$(status)"
+expect_match "$out" '^coder +busy +0 +1' "a pi role running a turn is busy"
+expect_match "$out" '^architect +STALLED +1 +0' "an idle pi role with mail is stalled"
+cleanup
+
+# 18: the wake is submitted with Enter, which stays a plain CR when the agent
+# turns on extended keys (pi does); tmux encodes C-m there as Ctrl+M instead.
+make_swarm "coder:idle_screen:1:0"
+tmux -S "$sock" set -g extended-keys on
+tmux -S "$sock" respawn-pane -k -t swarmforge-coder \
+  "printf '\033[>4;2m'; stty raw -echo; exec od -An -tx1 -w1"
+sleep 0.5
+status --wake >/dev/null
+sleep 0.5
+keys="$(tmux -S "$sock" capture-pane -p -t swarmforge-coder | tr -d ' ' | tr '\n' ' ')"
+expect_match "$keys" '2e 0d' "the wake message ends with a plain Enter"
+expect_no_match "$keys" '1b 5b 32 37' "the wake is not submitted as a modified key"
+cleanup
+
 if ((failures)); then echo "$failures failure(s)"; exit 1; fi
 echo "all swarm-status tests passed"

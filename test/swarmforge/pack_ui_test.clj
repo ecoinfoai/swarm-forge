@@ -879,7 +879,7 @@
 (deftest inject-master-records-send-keys-argv
   ;; Given master session swarmforge-specifier in roles.tsv
   ;; When --test-inject-argv records the would-be tmux argv
-  ;; Then it send-keys -l the text to that session's agent window, then C-m,
+  ;; Then it send-keys -l the text to that session's agent window, then Enter,
   ;; without a pane index so tmux pane-base-index 1 users are reached too
   (let [root (tmp-dir)
         argv-file (str (fs/path root "tmux.argv"))
@@ -894,7 +894,7 @@
       (is (zero? (:exit result)))
       (is (= ["tmux" "-S" sock "send-keys" "-t" "swarmforge-specifier:Specifier" "-l" text]
              (first argv)))
-      (is (= ["tmux" "-S" sock "send-keys" "-t" "swarmforge-specifier:Specifier" "C-m"]
+      (is (= ["tmux" "-S" sock "send-keys" "-t" "swarmforge-specifier:Specifier" "Enter"]
              (second argv)))
       (is (= ["tmux" "-S" sock "send-keys" "-t" "swarmforge-specifier:Specifier" "C-j"]
              (nth argv 2))))))
@@ -941,7 +941,7 @@
       (is (str/includes? (str (last (first argv))) text))
       (is (re-find #"\[req-" (str (last (first argv)))))
       (is (not (str/starts-with? (str (last (first argv))) "Task:")))
-      (is (= "C-m" (last (second argv))))
+      (is (= "Enter" (last (second argv))))
       (is (= "C-j" (last (nth argv 2)))))))
 
 (deftest attention-reject-injects-a-message-to-master
@@ -976,7 +976,7 @@
         (is (not (fs/exists? (fs/path root ".swarmforge/notify/reject-htw-console-app"))))
         (is (str/includes? (str (last (first argv))) "use an RNG"))
         (is (empty? (filter #(str/includes? (fs/file-name %) "New_Task") notes)))
-        (is (= "C-m" (last (second argv))))
+        (is (= "Enter" (last (second argv))))
         (is (= "C-j" (last (nth argv 2))))))))
 
 (deftest pack-web-lists-every-role-in-the-work-queue

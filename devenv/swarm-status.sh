@@ -41,8 +41,10 @@ esac
 count() { [[ -d "$1" ]] || { echo 0; return; }; find "$1" -maxdepth 1 -type f -name "${2:-*.handoff}" | wc -l; }
 plural() { (( $1 == 1 )) && echo "$1 $2" || echo "$1 ${2}s"; }
 
-# Claude Code shows "<verb>… (<elapsed>" while a turn is running.
-busy() { tmux -S "$sock" capture-pane -p -t "$1" | grep -qE '…[[:space:]]*\([0-9]+[hms]|esc to interrupt'; }
+# Claude Code shows "<verb>… (<elapsed>" while a turn is running; pi shows a
+# braille spinner and "Working". The spinner frames are listed as literals so
+# the match does not depend on a UTF-8 locale.
+busy() { tmux -S "$sock" capture-pane -p -t "$1" | grep -qE '…[[:space:]]*\([0-9]+[hms]|esc to interrupt|(⠋|⠙|⠹|⠸|⠼|⠴|⠦|⠧|⠇|⠏) Working'; }
 
 approvals="$(count "$state/handoffs/pending_approval")"
 clarifications="$(count "$state/dashboard/clarifications/pending" '*')"
@@ -111,7 +113,7 @@ case "$mode" in
       fi
       tmux -S "$sock" send-keys -t "$session" -l "$message"
       sleep 0.15
-      tmux -S "$sock" send-keys -t "$session" C-m
+      tmux -S "$sock" send-keys -t "$session" Enter
       echo "woke $role"
     done
     exit 0 ;;

@@ -113,7 +113,9 @@
 (defn notify! [socket session]
   (let [send-text (sh "tmux" "-S" socket "send-keys" "-t" session "-l" wake-message)
         _ (Thread/sleep 150)
-        send-carriage-return (sh "tmux" "-S" socket "send-keys" "-t" session "C-m")
+        ;; Enter, not C-m: under tmux extended keys (pi turns them on) C-m is
+        ;; sent as a modified Ctrl+M that does not submit.
+        send-carriage-return (sh "tmux" "-S" socket "send-keys" "-t" session "Enter")
         _ (Thread/sleep 50)
         send-line-feed (sh "tmux" "-S" socket "send-keys" "-t" session "C-j")]
     (when-not (zero? (:exit send-text))

@@ -131,7 +131,9 @@
     (send-keys! socket target "-l" text)
     (when-not (tmux-stub)
       (Thread/sleep 150))
-    (send-keys! socket target "C-m")
+    ;; Enter, not C-m: under tmux extended keys (pi turns them on) C-m is
+    ;; sent as a modified Ctrl+M that does not submit.
+    (send-keys! socket target "Enter")
     (when-not (tmux-stub)
       (Thread/sleep 50))
     (send-keys! socket target "C-j")))

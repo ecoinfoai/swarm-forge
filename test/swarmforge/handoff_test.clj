@@ -598,6 +598,10 @@
       (is (fs/exists? (fs/path root ".swarmforge/handoffs/inbox/new/50_next.handoff")))
       (is (str/includes? log-text "-t receiver-session"))
       (is (str/includes? log-text "-t sender-session"))
+      ;; Enter stays a plain CR for agents that turn on extended keys (pi);
+      ;; tmux would send C-m there as a modified Ctrl+M that does not submit.
+      (is (str/includes? log-text "-t receiver-session Enter"))
+      (is (not (str/includes? log-text "C-m")))
       (is (str/includes? (read-file (fs/path root ".swarmforge/daemon/handoffd.log"))
                          "notified-unblocked-sender sender")))))
 
