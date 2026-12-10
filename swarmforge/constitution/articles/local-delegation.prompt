@@ -1,11 +1,11 @@
 # Delegation Rules
 
 ## What You Do Yourself
-- Do simple agentic work yourself: read and write mail drafts through the project's own scripts, run the handoff scripts (`ready_for_next.sh`, `done_with_current.sh`, `git_handoff`), make your own commits, and run checks.
+- Do simple agentic work yourself: read and write mail drafts through the project's own scripts, run the handoff scripts (`ready_for_next.sh`, `swarm_handoff.sh`, `done_with_current.sh`), make your own commits, and run checks.
 - Delegate heavy writing work: writing or changing specs, implementing features, refactoring, and audits.
 
 ## How To Delegate
-- Write a prompt file, then run `swarm_delegate.sh <prompt-file>`. Pass no model argument; the model and effort come from `swarmforge/delegation.tsv`.
+- Write the prompt file under `.swarmforge/delegation-prompts/` (untracked, so it is never committed by accident), then run `swarm_delegate.sh <prompt-file>`. Pass no model argument; the model and effort come from `swarmforge/delegation.tsv`.
 - The delegation runs in your worktree. It prints its result followed by one `DELEGATION: role=... status=ok|error ...` summary line. Exit codes: 0 success, 1 Claude error, 2 misuse (missing prompt file, no role, no table entry).
 - The prompt file must contain:
   - the Backlog task id and its acceptance criteria;
