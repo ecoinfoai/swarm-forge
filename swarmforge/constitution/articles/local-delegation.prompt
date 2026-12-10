@@ -1,0 +1,23 @@
+# Delegation Rules
+
+## What You Do Yourself
+- Do simple agentic work yourself: read and write mail drafts through the project's own scripts, run the handoff scripts (`ready_for_next.sh`, `done_with_current.sh`, `git_handoff`), make your own commits, and run checks.
+- Delegate heavy writing work: writing or changing specs, implementing features, refactoring, and audits.
+
+## How To Delegate
+- Write a prompt file, then run `swarm_delegate.sh <prompt-file>`. Pass no model argument; the model and effort come from `swarmforge/delegation.tsv`.
+- The delegation runs in your worktree. It prints its result followed by one `DELEGATION: role=... status=ok|error ...` summary line. Exit codes: 0 success, 1 Claude error, 2 misuse (missing prompt file, no role, no table entry).
+- The prompt file must contain:
+  - the Backlog task id and its acceptance criteria;
+  - the files involved;
+  - your ownership limits, copied from your own role prompt; the delegated work may not cross them;
+  - the TDD order: RED → GREEN → REFACTOR;
+  - the prohibitions: do not commit, do not hand off, do not run the handoff scripts.
+
+## Verify Before You Commit
+- Never commit output you have not verified. Run `just check` and read the diff yourself.
+- Copy the `DELEGATION:` summary line into the body of your commit message.
+
+## Failure
+- If a delegation returns an error or its result fails verification, re-delegate exactly once with a corrected prompt.
+- If that also fails, ask the operator through clarification. Do not guess and do not work around it.
