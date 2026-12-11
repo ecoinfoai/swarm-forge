@@ -299,10 +299,20 @@
       dir
       (fs/path (:working-dir ctx) dir))))
 
+(defn seed-delegation-paths!
+  "Gives the project an editable copy of the delegated path list; a later edit is kept."
+  [ctx]
+  (let [default (fs/path (:script-dir ctx) "delegation-paths.default")
+        target (fs/path (:swarm-forge-dir ctx) "delegation-paths")]
+    (when (and (fs/exists? default) (not (fs/exists? target)))
+      (fs/create-dirs (fs/parent target))
+      (fs/copy default target))))
+
 (defn install-commit-msg-hook! [ctx]
   (let [dir (git-hooks-dir ctx)
         hook (fs/path dir "commit-msg")
         bb (str (fs/absolutize (fs/path (:script-dir ctx) "commit_msg_hook.bb")))]
+    (seed-delegation-paths! ctx)
     (fs/create-dirs dir)
     (spit (str hook)
           (str "#!/usr/bin/env zsh\n"

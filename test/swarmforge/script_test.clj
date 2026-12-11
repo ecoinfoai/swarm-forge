@@ -831,6 +831,22 @@
       (finally
         (fs/delete-tree root)))))
 
+(deftest install-commit-msg-hook-seeds-delegation-paths-from-project-scripts
+  ;; Given a project with its own copy of swarmforge/scripts, as get-swarm-forge composes it
+  ;; When the project's launcher installs hooks
+  ;; Then swarmforge/delegation-paths is seeded from the default shipped with the scripts
+  (let [root (tmp-dir)
+        paths (fs/path root "swarmforge" "delegation-paths")]
+    (try
+      (init-repo! root)
+      (fs/copy-tree scripts-dir (fs/path root "swarmforge" "scripts"))
+      (run {:dir root} (str (fs/path root "swarmforge" "scripts" "swarmforge.bb"))
+           "--test-install-hooks" (str root))
+      (is (fs/exists? paths))
+      (is (str/includes? (slurp (str paths)) "src/**"))
+      (finally
+        (fs/delete-tree root)))))
+
 (deftest commit-msg-hook-infers-role-from-worktree
   ;; Given SWARMFORGE_ROLE is unset and roles.tsv maps this worktree to specifier
   ;; When a commit is made
