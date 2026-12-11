@@ -12,7 +12,13 @@
 (def usage-text
   (str "Usage: swarm_delegate.sh [--model <model>] [--effort <level>] <prompt-file>\n"
        "Runs the prompt through `claude -p` in this worktree. The model and effort\n"
-       "come from swarmforge/delegation.tsv for $SWARMFORGE_ROLE unless given."))
+       "come from swarmforge/delegation.tsv for $SWARMFORGE_ROLE unless given.\n"
+       "SWARMFORGE_DELEGATE_TIMEOUT sets the time limit in seconds (default 1800)."))
+
+;; The longest delegation measured so far took 7 minutes. A Claude run that
+;; refuses without output, or waits on a background job, would otherwise hold
+;; the role forever.
+(def default-timeout-seconds 1800)
 
 (def ledger-header
   ["started_at" "role" "model" "effort" "duration_ms" "num_turns"
@@ -64,6 +70,25 @@
               (exit! 2 (str "Prompt file is empty: " path))
               text))))
 
+(defn timeout-seconds []
+  (let [value (System/getenv "SWARMFORGE_DELEGATE_TIMEOUT")]
+    (cond
+      (str/blank? value) default-timeout-seconds
+      (re-matches #"[1-9][0-9]*" value) (parse-long value)
+      :else (exit! 2 (str "SWARMFORGE_DELEGATE_TIMEOUT must be a positive number of seconds, got: " value)))))
+
+(defn run-claude
+  "Runs Claude and returns its result, or a timeout result after stopping the
+  whole process tree when it runs past `limit` seconds."
+  [argv text env limit]
+  (let [proc (process/process argv {:in text :out :string :err :string :env env})
+        done (deref proc (* 1000 limit) ::timeout)]
+    (if (= ::timeout done)
+      (do (process/destroy-tree proc)
+          {:exit 124 :out "" :timeout? true
+           :err (str "Claude did not finish within " limit " s; stopped it.")})
+      done)))
+
 (defn claude-argv [model effort]
   (cond-> [(or (not-empty (System/getenv "SWARMFORGE_CLAUDE")) "claude") "-p" "--model" model]
     effort (into ["--effort" effort])
@@ -93,17 +118,17 @@
                   (exit! 2 (str "No delegation model for role " role
                                 "; add it to swarmforge/delegation.tsv or pass --model")))
         effort (or (:effort opts) (when-not (:model opts) (:effort entry)))
+        limit (timeout-seconds)
         started (Instant/now)
         ;; Without these, Claude Code bills the API account instead of using
         ;; the subscription login.
         env (dissoc (into {} (System/getenv)) "ANTHROPIC_API_KEY" "ANTHROPIC_AUTH_TOKEN")
-        result @(process/process (claude-argv model effort)
-                                 {:in text :out :string :err :string :env env})
+        result (run-claude (claude-argv model effort) text env limit)
         wall-ms (- (.toEpochMilli (Instant/now)) (.toEpochMilli started))
         raw (if (str/blank? (:out result)) (:err result) (:out result))
         parsed (parse-result (:out result))
         ok? (and (zero? (:exit result)) parsed (false? (:is_error parsed)))
-        status (if ok? "ok" "error")
+        status (cond ok? "ok" (:timeout? result) "timeout" :else "error")
         log (str (fs/path root ".swarmforge" "delegations"
                           (str (stamp started "yyyyMMdd'T'HHmmssSSS'Z'") "-" role ".json")))
         duration-ms (or (:duration_ms parsed) wall-ms)]

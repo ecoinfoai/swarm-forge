@@ -227,3 +227,49 @@
       (is (str/includes? env "FAKE_DIR="))
       (is (not (str/includes? env "ANTHROPIC_API_KEY")))
       (is (not (str/includes? env "ANTHROPIC_AUTH_TOKEN"))))))
+
+(defn slow-claude!
+  "Puts a fake `claude` that never answers within the test's time limit."
+  [root]
+  (write-file (fs/path root "bin" "claude")
+              "#!/usr/bin/env bash\ncat > /dev/null\nsleep 60\necho never\n")
+  (sh/sh "chmod" "+x" (str (fs/path root "bin" "claude"))))
+
+(deftest delegate-stops-claude-at-the-time-limit
+  ;; Given Claude hangs (a silent refusal, or waiting on a background job)
+  ;; When the role delegates with a 1-second limit
+  ;; Then the delegation stops it, exits 1 with status=timeout, and records it
+  (let [root (tmp-dir)
+        worktree (setup-project! root table)]
+    (slow-claude! root)
+    (let [started (System/currentTimeMillis)
+          result (apply sh/sh (concat [(script "swarm_delegate.sh") "prompt.md"]
+                                      [:dir worktree
+                                       :env (-> (into {} (System/getenv))
+                                                (assoc "SWARMFORGE_ROLE" "coder"
+                                                       "SWARMFORGE_CLAUDE" (str (fs/path root "bin" "claude"))
+                                                       "SWARMFORGE_DELEGATE_TIMEOUT" "1"))]))
+          elapsed (- (System/currentTimeMillis) started)]
+      (is (= 1 (:exit result)))
+      (is (< elapsed 30000) "the delegation returns long before the fake would finish")
+      (is (str/includes? (:out result) "status=timeout"))
+      (is (str/includes? (str (:out result) (:err result)) "did not finish within 1 s"))
+      (is (= "timeout" (nth (second (ledger-rows root)) 9))))))
+
+(deftest delegate-rejects-a-bad-time-limit-without-calling-claude
+  ;; Given SWARMFORGE_DELEGATE_TIMEOUT is not a positive number of seconds
+  ;; When the role delegates
+  ;; Then it fails with usage status 2 and Claude never runs
+  (let [root (tmp-dir)
+        worktree (setup-project! root table)]
+    (fake-claude! root ok-json 0)
+    (let [result (apply sh/sh (concat [(script "swarm_delegate.sh") "prompt.md"]
+                                      [:dir worktree
+                                       :env (-> (into {} (System/getenv))
+                                                (assoc "SWARMFORGE_ROLE" "coder"
+                                                       "SWARMFORGE_CLAUDE" (str (fs/path root "bin" "claude"))
+                                                       "FAKE_DIR" (str root)
+                                                       "SWARMFORGE_DELEGATE_TIMEOUT" "soon"))]))]
+      (is (= 2 (:exit result)))
+      (is (str/includes? (:err result) "SWARMFORGE_DELEGATE_TIMEOUT"))
+      (is (not (fs/exists? (fs/path root "argv")))))))
