@@ -815,6 +815,22 @@
       (finally
         (fs/delete-tree root)))))
 
+(deftest install-commit-msg-hook-seeds-delegation-paths-once
+  ;; Given a project without swarmforge/delegation-paths
+  ;; When hooks are installed twice and the project edits the file in between
+  ;; Then the default is seeded once and the edit is preserved
+  (let [root (tmp-dir)
+        paths (fs/path root "swarmforge" "delegation-paths")]
+    (try
+      (init-repo! root)
+      (run {:dir root} (script "swarmforge.bb") "--test-install-hooks" (str root))
+      (is (str/includes? (slurp (str paths)) "src/**"))
+      (spit (str paths) "lib/**\n")
+      (run {:dir root} (script "swarmforge.bb") "--test-install-hooks" (str root))
+      (is (= "lib/**\n" (slurp (str paths))))
+      (finally
+        (fs/delete-tree root)))))
+
 (deftest commit-msg-hook-infers-role-from-worktree
   ;; Given SWARMFORGE_ROLE is unset and roles.tsv maps this worktree to specifier
   ;; When a commit is made

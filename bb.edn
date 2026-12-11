@@ -9,12 +9,14 @@
                 (require 'swarmforge.coverage-in-process-test)
                 (require 'swarmforge.delegate-test)
                 (require 'swarmforge.swarm-delegation-prompt-test)
+                (require 'swarmforge.delegation-hook-test)
                 (let [{:keys [fail error]} (clojure.test/run-tests 'swarmforge.handoff-test
                                                                     'swarmforge.script-test
                                                                     'swarmforge.pack-ui-test
                                                                     'swarmforge.coverage-in-process-test
                                                                     'swarmforge.delegate-test
-                                                                    'swarmforge.swarm-delegation-prompt-test)]
+                                                                    'swarmforge.swarm-delegation-prompt-test
+                                                                    'swarmforge.delegation-hook-test)]
                   (when (pos? (+ fail error))
                     (System/exit (+ fail error))))
                 (let [dir "test/dashboard"

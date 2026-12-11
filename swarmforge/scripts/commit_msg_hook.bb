@@ -50,14 +50,96 @@
 (defn append-byline [text role-name]
   (str (str/trimr text) "\n\n" (byline role-name) "\n"))
 
+(def default-delegation-globs
+  ["src/**" "lib/**" "test/**" "tests/**" "spec/**" "features/**"
+   "**/*.feature" "*.ex" "*.exs"])
+
+(defn main-checkout-root []
+  (let [common (sh/sh "git" "rev-parse" "--git-common-dir")]
+    (when (zero? (:exit common))
+      (some-> (fs/absolutize (fs/path (str/trim (:out common)))) fs/normalize fs/parent))))
+
+(defn delegation-paths-file
+  "Prefers the commit's own worktree, then the main checkout, so role worktrees
+  that never received a copy still see the project's list."
+  []
+  (->> [(some-> (git-toplevel) (fs/path "swarmforge" "delegation-paths"))
+        (some-> (main-checkout-root) (fs/path "swarmforge" "delegation-paths"))]
+       (filter #(and % (fs/exists? %)))
+       first))
+
+(defn parse-globs [text]
+  (->> (str/split-lines text)
+       (map str/trim)
+       (remove #(or (str/blank? %) (str/starts-with? % "#")))
+       vec))
+
+(defn load-globs []
+  (if-let [file (delegation-paths-file)]
+    (parse-globs (slurp (str file)))
+    default-delegation-globs))
+
+(defn glob->regex
+  "`**/` spans zero or more directories, `**` spans anything, `*` stays in one segment."
+  [glob]
+  (let [n (count glob)
+        sb (StringBuilder.)]
+    (loop [i 0]
+      (when (< i n)
+        (let [c (.charAt glob i)]
+          (cond
+            (and (= c \*) (< (inc i) n) (= (.charAt glob (inc i)) \*))
+            (if (and (< (+ i 2) n) (= (.charAt glob (+ i 2)) \/))
+              (do (.append sb "(?:.*/)?") (recur (+ i 3)))
+              (do (.append sb ".*") (recur (+ i 2))))
+            (= c \*) (do (.append sb "[^/]*") (recur (inc i)))
+            (= c \?) (do (.append sb "[^/]") (recur (inc i)))
+            :else (do (.append sb (java.util.regex.Pattern/quote (str c))) (recur (inc i)))))))
+    (re-pattern (str sb))))
+
+(defn matches-any? [globs path]
+  (boolean (some #(re-matches (glob->regex %) path) globs)))
+
+(defn staged-files []
+  (let [result (sh/sh "git" "diff" "--cached" "--name-only")]
+    (when (zero? (:exit result))
+      (remove str/blank? (str/split-lines (:out result))))))
+
+(defn delegated-files [globs files]
+  (filter #(matches-any? globs %) files))
+
+(defn delegation-ok? [text]
+  (boolean (some #(re-find #"^\s*DELEGATION:.*\bstatus=ok\b" %)
+                 (str/split-lines text))))
+
+(defn rejection-message [files]
+  (str "commit-msg: files under delegated paths changed without a delegation:\n"
+       (str/join "\n" (map #(str "  " %) files)) "\n"
+       "Every step that writes or changes project files must be delegated through\n"
+       "swarm_delegate.sh (see swarmforge/constitution/articles/local-delegation.prompt);\n"
+       "copy the DELEGATION: status=ok summary line into this commit message.\n"
+       "To let a path commit without delegation, remove it from\n"
+       "swarmforge/delegation-paths.\n"))
+
+(defn check-delegation!
+  "Exits 1 when delegated paths changed and the message lacks a DELEGATION: status=ok line."
+  [msg-file]
+  (let [hits (delegated-files (load-globs) (staged-files))]
+    (when (and (seq hits) (not (delegation-ok? (slurp msg-file))))
+      (binding [*out* *err*]
+        (print (rejection-message hits))
+        (flush))
+      (System/exit 1))))
+
 (defn -main [& args]
   (when-not (= 1 (count args))
     (System/exit 0))
-  (when-let [role-name (role)]
-    (let [msg-file (first args)
-          text (slurp msg-file)]
-      (when-not (str/includes? text (byline role-name))
-        (spit msg-file (append-byline text role-name)))))
+  (let [msg-file (first args)]
+    (when-let [role-name (role)]
+      (let [text (slurp msg-file)]
+        (when-not (str/includes? text (byline role-name))
+          (spit msg-file (append-byline text role-name)))))
+    (check-delegation! msg-file))
   (System/exit 0))
 
 (when (= (str *file*) (System/getProperty "babashka.file"))

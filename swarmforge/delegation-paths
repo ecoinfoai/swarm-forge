@@ -1,0 +1,12 @@
+# Paths whose commits require a DELEGATION: ... status=ok line in the message.
+# One glob per line, matched against paths relative to the repo root.
+# `**` spans directories, `*` does not cross `/`. Edit freely per project.
+src/**
+lib/**
+test/**
+tests/**
+spec/**
+features/**
+**/*.feature
+*.ex
+*.exs
