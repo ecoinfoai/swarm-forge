@@ -37,10 +37,14 @@
             v))
         (take-while (complement str/blank?) (str/split-lines text))))
 
-(defn backlog-id [task task-text]
-  (or (some-> task-text (header "backlog-id"))
-      (some->> (str/split-lines (or task-text ""))
+(defn backlog-id
+  "A `backlog-id:` line, else the first TASK-<n> in the card text (as
+  idea-to-backlog writes it), else the number of a `task-<n>-...` card name."
+  [task task-text]
+  (or (some->> (str/split-lines (or task-text ""))
                (some #(second (re-matches #"^backlog-id:\s*(\S+)\s*$" %))))
+      (some->> task-text (re-find #"\bTASK-\d+(?:\.\d+)*\b"))
+      (some->> (re-find #"^task-(\d+)(?:-|$)" task) second (str "TASK-"))
       task))
 
 (defn backlog-view [root id]

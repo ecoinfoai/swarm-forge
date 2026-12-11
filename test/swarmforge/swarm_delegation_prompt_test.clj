@@ -121,3 +121,23 @@
       (let [r (run-prompt root backlog "coder")]
         (is (= 2 (:exit r)))
         (is (str/includes? (:err r) "Usage: swarm_delegation_prompt.sh"))))))
+
+(deftest backlog-id-comes-from-the-card-text
+  ;; Given a card named task-<n>-<slug> whose document says "backlog task TASK-<n>"
+  ;; When the prompt is generated
+  ;; Then Backlog is asked for TASK-<n>, not for the card name
+  (let [root (setup-project! (tmp-dir))
+        backlog (fake-backlog! root "CRITERIA" 0)]
+    (write-file (fs/path root "tasks" "task-3-parse-csv.md")
+                "Implement backlog task TASK-3. Read it with `backlog task view TASK-3 --plain`.\n")
+    (run-prompt root backlog "coder" "task-3-parse-csv")
+    (is (= "task\nview\nTASK-3\n--plain\n" (slurp (str (fs/path root "backlog.argv")))))))
+
+(deftest backlog-id-falls-back-to-the-card-name-number
+  ;; Given a card named task-<n>-<slug> without a task document
+  ;; When the prompt is generated
+  ;; Then Backlog is asked for TASK-<n>
+  (let [root (setup-project! (tmp-dir))
+        backlog (fake-backlog! root "CRITERIA" 0)]
+    (run-prompt root backlog "coder" "task-7-report")
+    (is (= "task\nview\nTASK-7\n--plain\n" (slurp (str (fs/path root "backlog.argv")))))))
