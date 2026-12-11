@@ -1,4 +1,5 @@
 # Paths whose commits require a DELEGATION: ... status=ok line in the message.
+# The launcher copies this file to swarmforge/delegation-paths once; edit that copy.
 # One glob per line, matched against paths relative to the repo root.
 # `**` spans directories, `*` does not cross `/`. Edit freely per project.
 src/**
