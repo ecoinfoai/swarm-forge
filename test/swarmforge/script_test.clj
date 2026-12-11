@@ -891,6 +891,83 @@
         (run {:dir root :ok? false} "tmux" "-S" sock "kill-server")
         (fs/delete-tree root)))))
 
+(def fake-tmux-script
+  (str "#!/usr/bin/env bash\n"
+       "d=\"$FAKE_TMUX_DIR\"\n"
+       "now=$(date +%s%3N)\n"
+       "ready=0; [ \"$now\" -ge \"$(cat \"$d/ready_at\")\" ] && ready=1\n"
+       "while [ \"$1\" = \"-S\" ]; do shift 2; done\n"
+       "case \"$1\" in\n"
+       "  display-message)\n"
+       "    if [ -e \"$d/started\" ]; then echo claude; else echo zsh; fi ;;\n"
+       "  send-keys)\n"
+       "    text=\"$4\"\n"
+       "    case \"$text\" in\n"
+       "      ' touch '*)\n"
+       "        if [ $ready = 1 ]; then p=${text# touch \\'}; p=${p%\\'}; : > \"$p\"; fi ;;\n"
+       "      *)\n"
+       "        echo \"$text\" >> \"$d/sends.log\"\n"
+       "        n=$(wc -l < \"$d/sends.log\")\n"
+       "        if [ $ready = 1 ] && [ ! -e \"$d/never_start\" ] && ! { [ -e \"$d/drop_first\" ] && [ \"$n\" -le 1 ]; }; then\n"
+       "          : > \"$d/started\"\n"
+       "        fi ;;\n"
+       "    esac ;;\n"
+       "esac\n"
+       "exit 0\n"))
+
+(defn launch-role-with-fake-tmux
+  "Runs --test-launch-role with a fake tmux reached by absolute path."
+  [{:keys [ready-after-ms never-start? drop-first? ready-timeout start-timeout]}]
+  (let [root (tmp-dir)
+        fake-dir (fs/path root "fake")
+        fake (fs/path fake-dir "tmux")]
+    (try
+      (init-repo! root)
+      (write-file (fs/path root "swarmforge/constitution.prompt") "Read articles.\n")
+      (write-file fake fake-tmux-script)
+      (fs/set-posix-file-permissions fake "rwxr-xr-x")
+      (spit (str (fs/path fake-dir "ready_at")) (str (+ (System/currentTimeMillis) ready-after-ms)))
+      (when never-start? (spit (str (fs/path fake-dir "never_start")) ""))
+      (when drop-first? (spit (str (fs/path fake-dir "drop_first")) ""))
+      (let [result (run {:dir root :ok? false
+                         :env {"SWARMFORGE_TMUX_BIN" (str fake)
+                               "FAKE_TMUX_DIR" (str fake-dir)
+                               "SWARMFORGE_SHELL_READY_TIMEOUT_MS" (str (or ready-timeout 20000))
+                               "SWARMFORGE_START_CONFIRM_TIMEOUT_MS" (str (or start-timeout 2000))}}
+                        (script "swarmforge.bb") "--test-launch-role" (str root) "fake.sock")
+            log (fs/path fake-dir "sends.log")]
+        (assoc result :sends (if (fs/exists? log) (count (str/split-lines (slurp (str log)))) 0)))
+      (finally
+        (fs/delete-tree root)))))
+
+(deftest launch-waits-for-slow-shell-and-sends-command-once
+  ;; Given a role shell that only reads input after a delay
+  ;; When the launcher starts the role
+  ;; Then the launch command is delivered exactly once after the shell is ready
+  (let [result (launch-role-with-fake-tmux {:ready-after-ms 2000})]
+    (is (zero? (:exit result)) (:err result))
+    (is (= 1 (:sends result)))
+    (is (str/includes? (:out result) "started in session swarmforge-coder"))))
+
+(deftest launch-fails-naming-role-when-agent-never-starts
+  ;; Given a pane where the agent never replaces the shell
+  ;; When the launcher starts the role
+  ;; Then it sends the command twice and fails naming the role and pane
+  (let [result (launch-role-with-fake-tmux {:ready-after-ms 0 :never-start? true :start-timeout 800})]
+    (is (= 1 (:exit result)))
+    (is (= 2 (:sends result)))
+    (is (str/includes? (:err result) "Coder"))
+    (is (str/includes? (:err result) "swarmforge-coder:Coder.0"))))
+
+(deftest launch-retries-once-when-first-send-is-lost
+  ;; Given the first launch command is lost
+  ;; When the launcher starts the role
+  ;; Then it re-sends once and the agent starts
+  (let [result (launch-role-with-fake-tmux {:ready-after-ms 0 :drop-first? true :start-timeout 800})]
+    (is (zero? (:exit result)) (:err result))
+    (is (= 2 (:sends result)))
+    (is (str/includes? (:out result) "started in session swarmforge-coder"))))
+
 (deftest swarm-cleanup-tolerates-missing-runtime-state
   (let [root (tmp-dir)
         ids-file (fs/path root ".swarmforge/window-ids")]

@@ -561,15 +561,86 @@
               (str (ensure-newline text)
                    "\n" header "\ntrust_level = \"trusted\"\n"))))))
 
+;; A cold direnv/devenv project shell can take about two minutes to reach its prompt.
+(def shell-ready-timeout-ms 120000)
+;; The agent CLI normally replaces the shell within seconds; this bounds a slow start.
+(def start-confirm-timeout-ms 20000)
+(def launch-poll-interval-ms 100)
+;; Re-send the readiness probe only this often so a slow shell is not flooded.
+(def ready-probe-interval-ms 2000)
+
+(defn launch-timeout-ms [env-name default-value]
+  (env-long env-name default-value))
+
+(defn tmux-bin []
+  (or (System/getenv "SWARMFORGE_TMUX_BIN") "tmux"))
+
+(defn tmux-run [ctx & args]
+  (apply process/sh {:continue true} (tmux-bin) "-S" (:tmux-socket ctx) args))
+
+(defn pane-current-command [ctx target]
+  (str/trim (:out (tmux-run ctx "display-message" "-p" "-t" target "#{pane_current_command}"))))
+
+(defn shell-command? [command]
+  (let [name (str/replace command #"^-" "")
+        login-shell (some-> (System/getenv "SWARMFORGE_SHELL") (fs/file-name))
+        login-shell (or login-shell (some-> (System/getenv "SHELL") (fs/file-name)))]
+    (boolean (or (#{"bash" "zsh" "sh" "dash" "fish" "ksh"} name)
+                 (and login-shell (= login-shell name))))))
+
+(defn wait-until [timeout-ms pred]
+  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+    (loop []
+      (cond
+        (pred) true
+        (>= (System/currentTimeMillis) deadline) false
+        :else (do (Thread/sleep launch-poll-interval-ms) (recur))))))
+
+(defn wait-shell-ready! [ctx session display target]
+  (let [sentinel (fs/path (:state-dir ctx) (str "ready-" session))
+        last-probe (atom nil)]
+    (fs/create-dirs (:state-dir ctx))
+    (fs/delete-if-exists sentinel)
+    (let [ready? (wait-until
+                  (launch-timeout-ms "SWARMFORGE_SHELL_READY_TIMEOUT_MS" shell-ready-timeout-ms)
+                  (fn []
+                    (cond
+                      (fs/exists? sentinel) true
+                      (not (shell-command? (pane-current-command ctx target))) false
+                      (or (nil? @last-probe)
+                          (>= (- (System/currentTimeMillis) @last-probe) ready-probe-interval-ms))
+                      (do (reset! last-probe (System/currentTimeMillis))
+                          (tmux-run ctx "send-keys" "-t" target (str " touch " (sq sentinel)) "Enter")
+                          false)
+                      :else false)))]
+      (fs/delete-if-exists sentinel)
+      (when-not ready?
+        (fail! (str red "Error:" reset " shell for role '" display "' in pane " target
+                    " was not ready to read input in time; launch command was not sent."))))))
+
+(defn agent-started? [ctx target]
+  (let [seen (atom 0)]
+    (wait-until (launch-timeout-ms "SWARMFORGE_START_CONFIRM_TIMEOUT_MS" start-confirm-timeout-ms)
+                (fn []
+                  (if (shell-command? (pane-current-command ctx target))
+                    (do (reset! seen 0) false)
+                    (>= (swap! seen inc) 2))))))
+
 (defn launch-role! [ctx index row]
   (when (= "codex" (:agent row))
     (ensure-codex-trust! (:worktree-path row)))
   (let [session (:session row)
         display (:display-name row)
-        command (launch-command ctx index row)]
-    (sh "tmux" "-S" (:tmux-socket ctx) "send-keys" "-t"
-        (tmux-agent-target display (:tmux-pane-base-index ctx) session)
-        command "Enter")
+        command (launch-command ctx index row)
+        target (tmux-agent-target display (:tmux-pane-base-index ctx) session)
+        send! #(tmux-run ctx "send-keys" "-t" target command "Enter")]
+    (wait-shell-ready! ctx session display target)
+    (send!)
+    (when-not (agent-started? ctx target)
+      (send!)
+      (when-not (agent-started? ctx target)
+        (fail! (str red "Error:" reset " agent for role '" display "' did not start in pane "
+                    target " after the launch command was sent twice."))))
     (println (str "  " cyan "[" display "]" reset " started in session " session))))
 
 (defn stop-handoff-daemon! [ctx]
@@ -1018,6 +1089,18 @@
     (fs/create-dirs (:prompts-dir ctx))
     (println (launch-command ctx 1 row))))
 
+(defn test-launch-role! [root tmux-socket]
+  (let [ctx (assoc (context root) :terminal-backend "none" :tmux-socket tmux-socket)
+        row {:role "coder"
+             :agent "claude"
+             :session "swarmforge-coder"
+             :display-name "Coder"
+             :worktree-name "master"
+             :worktree-path (fs/path root)
+             :receive-mode "task"}]
+    (fs/create-dirs (:prompts-dir ctx))
+    (launch-role! ctx 1 row)))
+
 (defn test-lieutenant-launch-command! [root]
   (let [ctx (assoc (context root) :terminal-backend "none")
         row (assoc (lieutenant-row ctx) :worktree-path (fs/path root))]
@@ -1055,6 +1138,7 @@
     "--test-launch-command" (apply test-launch-command!
                                      (or (second args) (System/getProperty "user.dir"))
                                      (drop 2 args))
+    "--test-launch-role" (test-launch-role! (second args) (nth args 2))
     "--test-lieutenant-launch-command" (test-lieutenant-launch-command!
                                         (or (second args) (System/getProperty "user.dir")))
     "--test-install-hooks" (test-install-hooks! (second args))
