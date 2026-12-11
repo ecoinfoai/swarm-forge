@@ -50,9 +50,8 @@
 (defn append-byline [text role-name]
   (str (str/trimr text) "\n\n" (byline role-name) "\n"))
 
-(def default-delegation-globs
-  ["src/**" "lib/**" "test/**" "tests/**" "spec/**" "features/**"
-   "**/*.feature" "*.ex" "*.exs"])
+(def default-paths-file
+  (some-> *file* fs/parent (fs/path "delegation-paths.default")))
 
 (defn main-checkout-root []
   (let [common (sh/sh "git" "rev-parse" "--git-common-dir")]
@@ -61,10 +60,12 @@
 
 (defn delegation-paths-file
   "Prefers the commit's own worktree, then the main checkout, so role worktrees
-  that never received a copy still see the project's list."
+  that never received a copy still see the project's list; then the default
+  shipped beside this script."
   []
   (->> [(some-> (git-toplevel) (fs/path "swarmforge" "delegation-paths"))
-        (some-> (main-checkout-root) (fs/path "swarmforge" "delegation-paths"))]
+        (some-> (main-checkout-root) (fs/path "swarmforge" "delegation-paths"))
+        default-paths-file]
        (filter #(and % (fs/exists? %)))
        first))
 
@@ -77,7 +78,10 @@
 (defn load-globs []
   (if-let [file (delegation-paths-file)]
     (parse-globs (slurp (str file)))
-    default-delegation-globs))
+    (binding [*out* *err*]
+      (println (str "commit-msg: no delegation path list: swarmforge/delegation-paths and "
+                    default-paths-file " are both missing"))
+      (System/exit 1))))
 
 (defn glob->regex
   "`**/` spans zero or more directories, `**` spans anything, `*` stays in one segment."
@@ -121,10 +125,15 @@
        "To let a path commit without delegation, remove it from\n"
        "swarmforge/delegation-paths.\n"))
 
+(defn merging?
+  "A merge brings in other roles' commits, which carried their own delegation."
+  []
+  (zero? (:exit (sh/sh "git" "rev-parse" "-q" "--verify" "MERGE_HEAD"))))
+
 (defn check-delegation!
   "Exits 1 when delegated paths changed and the message lacks a DELEGATION: status=ok line."
   [msg-file]
-  (let [hits (delegated-files (load-globs) (staged-files))]
+  (let [hits (when-not (merging?) (delegated-files (load-globs) (staged-files)))]
     (when (and (seq hits) (not (delegation-ok? (slurp msg-file))))
       (binding [*out* *err*]
         (print (rejection-message hits))

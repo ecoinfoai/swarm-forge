@@ -73,3 +73,28 @@
 
 (deftest rejects-status-ok-without-delegation-prefix
   (is (= 1 (:exit (run-hook {:files ["src/foo.clj"] :msg "x\n\nnote status=ok\n"})))))
+
+(deftest passes-merge-of-another-role-s-delegated-work
+  ;; Given another role's branch that changed src/ under its own delegation
+  ;; When this role merges it, as merge_and_process does
+  ;; Then the merge commit passes without a DELEGATION line of its own
+  (let [root (st/tmp-dir)]
+    (try
+      (st/init-repo! root)
+      (st/run {:dir root} "git" "checkout" "-q" "-b" "coder")
+      (st/write-file (fs/path root "src" "foo.clj") "x\n")
+      (st/run {:dir root} "git" "add" "-A")
+      (st/run {:dir root} "git" "commit" "-q" "-m" (str "Add foo\n\n" ok-line))
+      (st/run {:dir root} "git" "checkout" "-q" "-")
+      (st/write-file (fs/path root "docs" "note.md") "n\n")
+      (st/run {:dir root} "git" "add" "-A")
+      (st/run {:dir root} "git" "commit" "-q" "-m" "Note")
+      (st/write-file (fs/path root ".git" "hooks" "commit-msg")
+                     (str "#!/bin/sh\nexec bb " (st/script "commit_msg_hook.bb") " \"$@\"\n"))
+      (st/run {:dir root} "chmod" "+x" ".git/hooks/commit-msg")
+      (let [res (st/run {:dir root :ok? false :env {"SWARMFORGE_ROLE" "refactorer"}}
+                        "git" "merge" "--no-edit" "-m" "Merge coder" "coder")]
+        (is (= 0 (:exit res)) (:err res))
+        (is (= 0 (:exit (st/run {:dir root :ok? false} "git" "rev-parse" "-q" "--verify" "HEAD^2")))))
+      (finally
+        (fs/delete-tree root)))))
