@@ -1,0 +1,60 @@
+# Project commands. Recipe names are the same in every swarm project; only
+# their bodies change. Roles keep the recipes for the checks they own correct.
+# Run one at a time: the tools share caches and must not run concurrently.
+
+# SwarmForge installs the APS tools (gherkin-parser, gherkin-mutator) here and
+# puts them on the agents' PATH only; recipes must work the same for the operator.
+export PATH := justfile_directory() + "/.swarmforge/bin:" + env_var("PATH")
+
+# bun is the package manager: bunx runs a devDependency without installing
+# anything globally. Vitest, Stryker and jscpd are Node programs — their bin
+# shebangs exec node — so node stays on PATH next to bun; devenv pins both.
+
+# Standard verification suite.
+check: test property acceptance
+
+# Unit tests (vitest).
+test:
+    bunx vitest run
+
+# Property tests (fast-check). Scenarios live under tests/property; the runner
+# adapter is vitest restricted to that directory.
+property:
+    bunx vitest run tests/property
+
+# Every feature through the acceptance pipeline. The runtime is cucumber-js
+# step definitions and lives under tests/acceptance/.
+acceptance:
+    @echo "acceptance: not wired yet; the coder defines it with the acceptance pipeline" >&2; exit 1
+
+# Coverage report, vitest's v8 provider (coverage.provider = 'v8' in the
+# project vitest config).
+coverage:
+    bunx vitest run --coverage --coverage.provider=v8
+
+# Cyclomatic complexity, read together with coverage for CRAP. The project
+# ESLint config sets the built-in `complexity` rule to warn (threshold 10);
+# this is a report, not a gate.
+crap:
+    bunx eslint $(git ls-files '*.ts' '*.tsx')
+    @echo "Read this report together with 'just coverage' for the CRAP score." >&2
+
+# Duplicate code.
+dry:
+    bunx jscpd $(git ls-files '*.ts' '*.tsx')
+
+# Differential language mutation (Stryker).
+mutate:
+    bunx stryker run
+
+# Soft Gherkin acceptance mutation.
+gherkin-mutate:
+    @echo "gherkin-mutate: not wired yet; the architect defines it with the mutation runner" >&2; exit 1
+
+# End-to-end QA suite through the user interface (six-pack QA role).
+qa:
+    @echo "qa: not wired yet; the QA role defines it with the end-to-end suite" >&2; exit 1
+
+# Render the Quarto site.
+docs:
+    quarto render docs

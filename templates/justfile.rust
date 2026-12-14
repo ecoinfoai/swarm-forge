@@ -1,0 +1,58 @@
+# Project commands. Recipe names are the same in every swarm project; only
+# their bodies change. Roles keep the recipes for the checks they own correct.
+# Run one at a time: the tools share caches and must not run concurrently.
+
+# SwarmForge installs the APS tools (gherkin-parser, gherkin-mutator) here and
+# puts them on the agents' PATH only; recipes must work the same for the operator.
+export PATH := justfile_directory() + "/.swarmforge/bin:" + env_var("PATH")
+
+# Cargo defaults to one build job per core, which oversubscribes a machine
+# shared by several agents. Set explicitly; override from the environment.
+export CARGO_BUILD_JOBS := env_var_or_default("CARGO_BUILD_JOBS", "4")
+
+# Standard verification suite.
+check: test property acceptance
+
+# Unit and integration tests.
+test:
+    cargo test
+
+# Property tests (proptest). Scenarios live under tests/property; the runner
+# adapter is cargo test restricted to that target.
+property:
+    cargo test --test property
+
+# Every feature through the acceptance pipeline. The runtime is cucumber-based
+# and lives under tests/acceptance/.
+acceptance:
+    @echo "acceptance: not wired yet; the coder defines it with the acceptance pipeline" >&2; exit 1
+
+# Coverage report.
+coverage:
+    cargo llvm-cov --show-missing-lines
+
+# Cyclomatic complexity, read together with coverage for CRAP. The nursery
+# clippy::cognitive_complexity lint stands in for radon cc.
+crap:
+    cargo clippy --all-targets -- -W clippy::cognitive_complexity
+    @echo "Read this report together with 'just coverage' for the CRAP score." >&2
+
+# Duplicate code.
+dry:
+    @echo "dry: not wired yet; the refactorer defines it" >&2; exit 1
+
+# Differential language mutation (cargo-mutants), capped like mutmut's run.
+mutate:
+    cargo mutants -j 4
+
+# Soft Gherkin acceptance mutation.
+gherkin-mutate:
+    @echo "gherkin-mutate: not wired yet; the architect defines it with the mutation runner" >&2; exit 1
+
+# End-to-end QA suite through the user interface (six-pack QA role).
+qa:
+    @echo "qa: not wired yet; the QA role defines it with the end-to-end suite" >&2; exit 1
+
+# Render the Quarto site.
+docs:
+    quarto render docs
